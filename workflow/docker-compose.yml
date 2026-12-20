@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: workflow-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - workflow-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: workflow-backend
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: ${DATABASE_URL}
+      NEON_AUTH_BASE_URL: ${NEON_AUTH_BASE_URL}
+      NEON_AUTH_JWKS_URL: ${NEON_AUTH_JWKS_URL}
+      DEMO_MODE: ${DEMO_MODE:-false}
+      DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@workflow.local}
+      DEMO_SESSION_SECRET: ${DEMO_SESSION_SECRET:-local-demo-session-secret-change-me-32chars}
+      NITRO_PORT: 3001
+      NODE_ENV: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - workflow-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_NEON_AUTH_URL: ${VITE_NEON_AUTH_URL}
+        VITE_DEMO_MODE: ${DEMO_MODE:-false}
+        VITE_DEMO_ADMIN_EMAIL: ${DEMO_ADMIN_EMAIL:-admin@workflow.local}
+        VITE_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-WorkflowDemo123!}
+    container_name: workflow-frontend
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - backend
+    networks:
+      - workflow-net
+
+volumes:
+  postgres_data:
+
+networks:
+  workflow-net:
+    driver: bridge
